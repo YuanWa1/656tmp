@@ -2,21 +2,21 @@
 precision highp float;
 precision highp int;
 
-// Environment-map reflections on a normal-mapped image.
+// Environment-map reflection and refraction on a normal-mapped image.
 //
 // No geometry: three spheres exist only as a view-space normal map plus a
 // per-sphere coverage map (baked by scripts/bake_normal_map.py). The rest is
 // direction math:
 //   1. per-pixel view ray from the same fixed camera the maps were baked with
-//   2. decoded normal -> reflection direction (and the normal itself, for
-//      diffuse lighting)
+//   2. decoded normal -> reflection and refraction directions (and the
+//      normal itself, for diffuse lighting)
 //   3. direction -> equirectangular HDR lookup
 // Moving the mouse rotates the environment, exercising steps 2-3 under a
 // changing view while the normal map stays fixed.
 //
 // Materials, by sphere (objects.png channels):
 //   R  big left     white glazed sphere: diffuse + reflection, u_roughness
-//   G  right        polished silver mirror
+//   G  right        clear glass: Fresnel blend of reflection and refraction, u_ior
 //   B  small top    polished gold mirror
 
 in vec2 uv;
@@ -31,13 +31,13 @@ uniform float u_envMaxLod;
 uniform mat3 u_envRotation;       // world -> environment rotation
 uniform float u_exposure;
 uniform float u_roughness;        // rough sphere only, 0 (glossy) .. 1 (matte)
+uniform float u_ior;              // glass sphere only, 1 (air) and up
 uniform int u_showNormals;
 
 out vec4 outColor;
 
 const float PI = 3.14159265359;
 const vec3 PLASTIC_ALBEDO = vec3(0.82, 0.80, 0.78);
-const vec3 SILVER_F0 = vec3(0.97, 0.96, 0.92);
 const vec3 GOLD_F0 = vec3(1.00, 0.78, 0.34);
 // Enough blur for the strong curvature near silhouettes without letting the
 // background/sphere discontinuity pick a near-1x1 mip.
@@ -137,6 +137,36 @@ vec3 roughPlastic(vec3 normalWorld, vec3 reflectWorld, float cosV) {
   return (1.0 - fresnel) * diffuse + fresnel * glossy;
 }
 
+// Exact unpolarized Fresnel reflectance of a dielectric interface.
+// eta = n_transmitted / n_incident. Unlike Schlick's fit it is exactly 0 at
+// eta = 1, so an index-matched sphere vanishes.
+float fresnelDielectric(float cosI, float eta) {
+  cosI = clamp(cosI, 0.0, 1.0);
+  float sin2T = (1.0 - cosI * cosI) / (eta * eta);
+  if (sin2T >= 1.0) return 1.0;                    // total internal reflection
+  float cosT = sqrt(1.0 - sin2T);
+  float rs = (cosI - eta * cosT) / (cosI + eta * cosT);
+  float rp = (eta * cosI - cosT) / (eta * cosI + cosT);
+  return 0.5 * (rs * rs + rp * rp);
+}
+
+// Direction (view space) in which a ray leaves a solid glass sphere after
+// refracting in through the front and out through the back.
+//
+// Only the front normal is in the normal map. For a sphere the chord is
+// symmetric: the outward normal at the exit point is the entry normal
+// mirrored about the plane perpendicular to the ray inside the glass,
+//   nExit = nEntry - 2 (nEntry . t) t.
+// The same symmetry makes the exit angle inside the glass equal the entry
+// refraction angle, so the ray always gets out (no total internal reflection).
+vec3 refractThroughSphere(vec3 dView, vec3 nView, float ior) {
+  vec3 inside = refract(dView, nView, 1.0 / ior);
+  vec3 nExit = nView - 2.0 * dot(nView, inside) * inside;
+  vec3 outside = refract(inside, -nExit, ior);
+  // refract() returns 0 only through rounding at exactly grazing incidence.
+  return dot(outside, outside) > 0.0 ? outside : inside;
+}
+
 vec3 acesFilm(vec3 x) {
   // Narkowicz's ACES fit: keeps HDR highlights from clipping harshly.
   return clamp((x * (2.51 * x + 0.03)) / (x * (2.43 * x + 0.59) + 0.14), 0.0, 1.0);
@@ -158,22 +188,31 @@ void main() {
   vec3 rView = reflect(dView, nView);
   float cosV = max(dot(-dView, nView), 0.0);
 
+  float ior = max(u_ior, 1.0);
+  vec3 tView = refractThroughSphere(dView, nView, ior);
+
   vec3 dWorld = toWorld * dView;
   vec3 nWorld = toWorld * nView;
   vec3 rWorld = toWorld * rView;
+  vec3 tWorld = toWorld * tView;
 
   // Every lookup runs for every pixel: the mip selection needs derivatives,
   // which are only defined in uniform control flow.
   vec3 background = sampleEnv(dWorld, 0.0, u_envMaxLod);
   vec3 mirror = sampleEnv(rWorld, 0.0, SPHERE_MAX_GRAD_LOD);
+  vec3 refracted = sampleEnv(tWorld, 0.0, SPHERE_MAX_GRAD_LOD);
   vec3 plastic = roughPlastic(nWorld, rWorld, cosV);
-
-  vec3 silver = polishedMetal(SILVER_F0, cosV, mirror);
   vec3 gold = polishedMetal(GOLD_F0, cosV, mirror);
+
+  // Glass: Fresnel decides how much of each pixel is the mirror reflection
+  // and how much is the environment seen through the sphere. Head-on it is
+  // almost all refraction (F ~ 4% at ior 1.5); toward the rim F rises to 1.
+  float fresnel = fresnelDielectric(cosV, ior);
+  vec3 glass = fresnel * mirror + (1.0 - fresnel) * refracted;
 
   // Coverage is anti-aliased, so silhouettes blend with the background.
   vec3 color = background * (1.0 - coverage)
-             + plastic * objects.r + silver * objects.g + gold * objects.b;
+             + plastic * objects.r + glass * objects.g + gold * objects.b;
   color *= u_exposure;
   outColor = vec4(pow(acesFilm(color), vec3(1.0 / 2.2)), 1.0);
 }

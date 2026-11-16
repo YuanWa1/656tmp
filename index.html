@@ -3,7 +3,7 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <title>Environment Map Reflections</title>
+    <title>Reflection and Refraction</title>
   </head>
   <body>
     <div class="page">
@@ -16,6 +16,10 @@
             <label class="control">
               <span class="control__label">Roughness (white sphere) <output id="env-roughness-out"></output></span>
               <input id="env-roughness" type="range" min="0" max="1" step="0.01" value="0.5" />
+            </label>
+            <label class="control">
+              <span class="control__label">Index of refraction (glass sphere) <output id="env-ior-out"></output></span>
+              <input id="env-ior" type="range" min="1" max="2.4" step="0.01" value="1.5" />
             </label>
             <label class="toggle">
               <input id="env-rotate" type="checkbox" />
@@ -47,15 +51,24 @@
               <code>N = normalize(tex * 2.0 - 1.0)</code>. Moving the mouse over the image rotates the environment.
             </p>
             <p>
-              Each pixel's view ray comes from the same camera used for baking. The reflection direction is <code>reflect(D, N)</code>, rotated by the
-              environment orientation and mapped to equirectangular coordinates. Lookups pick their mip level from explicit, seam-aware gradients,
-              so the panorama's wrap-around never shows and curved silhouettes do not shimmer as the environment turns.
+              <strong>Reflection.</strong> Each pixel's view ray <code>D</code> comes from the same camera used for baking. The reflection direction
+              <code>reflect(D, N)</code> is rotated by the environment orientation and mapped to equirectangular coordinates. Lookups pick their mip
+              level from explicit, seam-aware gradients, so the panorama's wrap-around never shows and silhouettes do not shimmer as the environment turns.
             </p>
             <p>
-              The silver and gold spheres are polished metals: a mirror reflection weighted by Schlick Fresnel. The white sphere is glazed:
-              Lambert diffuse lit by an irradiance map (the panorama cosine-convolved once on load) plus a Fresnel-weighted reflection that blurs with
-              roughness by sampling coarser mip levels. To make the slider read clearly, the glaze's base reflectance is exaggerated and fades with
-              roughness (0.3 to 0.02; a real glaze is about 0.04). Roughness 0 gives a sharp reflection over white; 1 gives a matte, purely diffuse surface.
+              <strong>Refraction.</strong> The glass sphere bends the ray twice. It enters with <code>refract(D, N, 1 / ior)</code>. The exit normal is not
+              in the normal map, but for a sphere it is the entry normal mirrored about the ray inside the glass,
+              <code>N' = N - 2 (N &middot; T) T</code>, so the ray can be refracted out again and looked up in the panorama. The sphere acts as a lens:
+              the scene behind it appears upside down.
+            </p>
+            <p>
+              <strong>Fresnel blend.</strong> The glass shows <code>F &middot; reflection + (1 - F) &middot; refraction</code>, with <code>F</code> from the exact
+              unpolarized Fresnel equations for the chosen index of refraction: about 4% head-on at 1.5, rising to 100% at the rim. At an index of 1
+              both the bending and <code>F</code> vanish, and the sphere disappears.
+            </p>
+            <p>
+              The gold sphere is a polished metal (mirror reflection, Schlick Fresnel). The white sphere is glazed: Lambert diffuse from an irradiance map
+              plus a reflection that blurs with roughness; its base reflectance is exaggerated so the slider reads clearly.
               Panorama: Poly Haven (CC0).
             </p>
           </div>

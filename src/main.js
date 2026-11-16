@@ -85,16 +85,18 @@ async function loadSceneMaps(gl) {
 
 function bindControls() {
   const read = (id) => document.getElementById(id);
-  const params = { roughness: 0.5, autoRotate: false, showNormals: false };
+  const params = { roughness: 0.5, ior: 1.5, autoRotate: false, showNormals: false };
 
-  const roughness = read("env-roughness");
-  const roughnessOut = read("env-roughness-out");
-  const syncRoughness = () => {
-    params.roughness = Number(roughness.value);
-    roughnessOut.textContent = params.roughness.toFixed(2);
-  };
-  roughness.addEventListener("input", syncRoughness);
-  syncRoughness();
+  for (const [id, key] of [["env-roughness", "roughness"], ["env-ior", "ior"]]) {
+    const input = read(id);
+    const output = read(`${id}-out`);
+    const sync = () => {
+      params[key] = Number(input.value);
+      output.textContent = params[key].toFixed(2);
+    };
+    input.addEventListener("input", sync);
+    sync();
+  }
 
   for (const [id, key] of [["env-rotate", "autoRotate"], ["env-normals", "showNormals"]]) {
     const input = read(id);
@@ -188,6 +190,7 @@ async function main() {
         u_envRotation: { type: "mat3", value: envRotationMatrix(current.yaw, current.pitch) },
         u_exposure: { type: "1f", value: ENV_EXPOSURE },
         u_roughness: { type: "1f", value: params.roughness },
+        u_ior: { type: "1f", value: params.ior },
         u_showNormals: { type: "1i", value: params.showNormals ? 1 : 0 },
       },
       [
