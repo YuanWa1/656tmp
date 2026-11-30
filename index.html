@@ -3,7 +3,7 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <title>Reflection and Refraction</title>
+    <title>Final Gathering Shadows</title>
   </head>
   <body>
     <div class="page">
@@ -14,20 +14,24 @@
           <div class="panel env-controls">
             <h2>Controls</h2>
             <label class="control">
-              <span class="control__label">Roughness (white sphere) <output id="env-roughness-out"></output></span>
-              <input id="env-roughness" type="range" min="0" max="1" step="0.01" value="0.5" />
+              <span class="control__label">Light height <output id="light-height-out"></output></span>
+              <input id="light-height" type="range" min="0.4" max="1.5" step="0.01" value="0.6" />
             </label>
             <label class="control">
-              <span class="control__label">Index of refraction (glass sphere) <output id="env-ior-out"></output></span>
-              <input id="env-ior" type="range" min="1" max="2.4" step="0.01" value="1.5" />
+              <span class="control__label">Light size (shadow softness) <output id="light-size-out"></output></span>
+              <input id="light-size" type="range" min="0.005" max="0.2" step="0.005" value="0.06" />
+            </label>
+            <label class="control">
+              <span class="control__label">Index of refraction (glass) <output id="ior-out"></output></span>
+              <input id="ior" type="range" min="1" max="2.4" step="0.01" value="1.5" />
             </label>
             <label class="toggle">
-              <input id="env-rotate" type="checkbox" />
+              <input id="orbit" type="checkbox" />
               <span class="toggle__track"></span>
-              <span>Auto-rotate environment</span>
+              <span>Auto-orbit light</span>
             </label>
             <label class="toggle">
-              <input id="env-normals" type="checkbox" />
+              <input id="show-normals" type="checkbox" />
               <span class="toggle__track"></span>
               <span>Show decoded normals</span>
             </label>
@@ -38,7 +42,7 @@
           <div class="content__demo">
             <h3>Demo</h3>
             <video controls autoplay loop muted playsinline preload="auto">
-              <source src="envmap_demo.mp4" type="video/mp4" />
+              <source src="demo.mp4" type="video/mp4" />
               Your browser does not support the video tag.
             </video>
           </div>
@@ -46,30 +50,31 @@
           <div class="content__description">
             <h2>Description</h2>
             <p>
-              Three spheres in front of an HDR panorama of a Venice canal, seen from one fixed camera with no geometry. They exist only as a
-              view-space normal map and a per-sphere coverage map (<code>scripts/bake_normal_map.py</code>). Normals are decoded with
-              <code>N = normalize(tex * 2.0 - 1.0)</code>. Moving the mouse over the image rotates the environment.
+              A table seen from straight above with three spheres resting on it: white (diffuse), glass and gold. There is no geometry. The scene is
+              a normal map (<code>scripts/bake_normal_map.py</code>), decoded with <code>N = normalize(tex * 2.0 - 1.0)</code>, plus a map of which
+              sphere covers each pixel. Moving the mouse over the image moves a spherical light above the table.
             </p>
             <p>
-              <strong>Reflection.</strong> Each pixel's view ray <code>D</code> comes from the same camera used for baking. The reflection direction
-              <code>reflect(D, N)</code> is rotated by the environment orientation and mapped to equirectangular coordinates. Lookups pick their mip
-              level from explicit, seam-aware gradients, so the panorama's wrap-around never shows and silhouettes do not shimmer as the environment turns.
+              <strong>Height from normals.</strong> Shadows need to know what blocks what, so on load the normal map is integrated into a height field
+              (Frankot&ndash;Chellappa: the least-squares surface whose slopes <code>-Nx/Nz, -Ny/Nz</code> match the normals, solved with an FFT).
+              Seen from above, the upper half of a sphere has the same normals as a dome on the table, so each raised region is then lifted by its own
+              peak height, assuming it is a sphere resting on the table.
             </p>
             <p>
-              <strong>Refraction.</strong> The glass sphere bends the ray twice. It enters with <code>refract(D, N, 1 / ior)</code>. The exit normal is not
-              in the normal map, but for a sphere it is the entry normal mirrored about the ray inside the glass,
-              <code>N' = N - 2 (N &middot; T) T</code>, so the ray can be refracted out again and looked up in the panorama. The sphere acts as a lens:
-              the scene behind it appears upside down.
+              <strong>Local shadow by final gathering.</strong> At every diffuse pixel, rays are gathered over the cosine-weighted hemisphere around
+              <code>N</code> and marched across the height field. A ray that hits another surface brings back that surface's light (one bounce, so
+              colors bleed); the sky it blocks is the local shadow. A ray that escapes counts as open sky, weighted by the panorama's irradiance for
+              that normal. Rays toward points spread over the light give its visibility, a soft shadow whose penumbra grows with the light size. The
+              glass sphere lets 75% of the light through. Gathering runs at half resolution with a fixed per-pixel sample rotation and is cleaned up
+              by a joint-bilateral filter that respects normals and heights, so shadows stay sharp at sphere edges and nothing flickers as the light moves.
             </p>
             <p>
-              <strong>Fresnel blend.</strong> The glass shows <code>F &middot; reflection + (1 - F) &middot; refraction</code>, with <code>F</code> from the exact
-              unpolarized Fresnel equations for the chosen index of refraction: about 4% head-on at 1.5, rising to 100% at the rim. At an index of 1
-              both the bending and <code>F</code> vanish, and the sphere disappears.
-            </p>
-            <p>
-              The gold sphere is a polished metal (mirror reflection, Schlick Fresnel). The white sphere is glazed: Lambert diffuse from an irradiance map
-              plus a reflection that blurs with roughness; its base reflectance is exaggerated so the slider reads clearly.
-              Panorama: Poly Haven (CC0).
+              <strong>Reflection, refraction and Fresnel.</strong> The view ray is <code>D = (0, 0, -1)</code>. Reflections <code>reflect(D, N)</code>
+              that point up read the HDR panorama; those that point down read the shaded table, which serves as the background map. The glass ray
+              refracts in with <code>refract(D, N, 1/ior)</code>; the sphere's radius and center follow from the height and normal
+              (<code>r = h / (1 + Nz)</code>), so the ray crosses the chord, refracts out at the far side and lands on the background map. The glass
+              shows <code>F &middot; reflection + (1 &minus; F) &middot; refraction</code> with the exact dielectric Fresnel term, about 4% head-on at 1.5
+              and 100% at the rim. At an index of 1 the glass disappears. Panorama: Poly Haven (CC0).
             </p>
           </div>
         </section>

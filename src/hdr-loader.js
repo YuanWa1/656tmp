@@ -146,7 +146,13 @@ export async function loadEnvironment(gl, url) {
   if (!response.ok) throw new Error(`Failed to load ${url}: ${response.status}`);
   const { width, height, data } = parseRgbe(await response.arrayBuffer());
   const irradiance = computeIrradiance(width, height, data);
+  // Irradiance/PI on an upward-facing surface: the top row of the map.
+  const up = [0, 0, 0];
+  for (let x = 0; x < irradiance.width; x += 1) {
+    for (let c = 0; c < 3; c += 1) up[c] += irradiance.data[x * 4 + c] / irradiance.width;
+  }
   return {
+    up,
     radiance: createFloatTexture(gl, width, height, data, true),
     irradiance: createFloatTexture(gl, irradiance.width, irradiance.height, irradiance.data, false),
     width,
