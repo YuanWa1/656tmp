@@ -3,7 +3,7 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <title>Final Gathering Shadows</title>
+    <title>Gold and Glass Interlace</title>
   </head>
   <body>
     <div class="page">
@@ -15,11 +15,11 @@
             <h2>Controls</h2>
             <label class="control">
               <span class="control__label">Light height <output id="light-height-out"></output></span>
-              <input id="light-height" type="range" min="0.4" max="1.5" step="0.01" value="0.6" />
+              <input id="light-height" type="range" min="0.08" max="1" step="0.01" value="0.25" />
             </label>
             <label class="control">
               <span class="control__label">Light size (shadow softness) <output id="light-size-out"></output></span>
-              <input id="light-size" type="range" min="0.005" max="0.2" step="0.005" value="0.06" />
+              <input id="light-size" type="range" min="0.005" max="0.12" step="0.005" value="0.03" />
             </label>
             <label class="control">
               <span class="control__label">Index of refraction (glass) <output id="ior-out"></output></span>
@@ -50,31 +50,34 @@
           <div class="content__description">
             <h2>Description</h2>
             <p>
-              A table seen from straight above with three spheres resting on it: white (diffuse), glass and gold. There is no geometry. The scene is
-              a normal map (<code>scripts/bake_normal_map.py</code>), decoded with <code>N = normalize(tex * 2.0 - 1.0)</code>, plus a map of which
-              sphere covers each pixel. Moving the mouse over the image moves a spherical light above the table.
+              A relief of gold and glass ribbons woven over a zellige-tiled table, seen from straight above. The gold strand is a (3, 8) torus-knot
+              rosette; a wavy glass ring weaves through it, and a small (2, 5) glass knot sits at the center. Every crossing alternates over and under,
+              so the whole piece is a true alternating link. There is no geometry: the scene is a normal map, decoded with
+              <code>N = normalize(tex * 2.0 - 1.0)</code>, plus a map saying which material covers each pixel and a second normal map for the gold
+              lying under the glass at crossings (<code>scripts/bake_normal_map.py</code>). Moving the mouse moves a spherical light above the table.
             </p>
             <p>
               <strong>Height from normals.</strong> Shadows need to know what blocks what, so on load the normal map is integrated into a height field
               (Frankot&ndash;Chellappa: the least-squares surface whose slopes <code>-Nx/Nz, -Ny/Nz</code> match the normals, solved with an FFT).
-              Seen from above, the upper half of a sphere has the same normals as a dome on the table, so each raised region is then lifted by its own
-              peak height, assuming it is a sphere resting on the table.
+              The ribbons' cross-sections meet the table at their edges, so the relief is continuous and the integration recovers it within a few percent.
             </p>
             <p>
-              <strong>Local shadow by final gathering.</strong> At every diffuse pixel, rays are gathered over the cosine-weighted hemisphere around
-              <code>N</code> and marched across the height field. A ray that hits another surface brings back that surface's light (one bounce, so
-              colors bleed); the sky it blocks is the local shadow. A ray that escapes counts as open sky, weighted by the panorama's irradiance for
-              that normal. Rays toward points spread over the light give its visibility, a soft shadow whose penumbra grows with the light size. The
-              glass sphere lets 75% of the light through. Gathering runs at half resolution with a fixed per-pixel sample rotation and is cleaned up
-              by a joint-bilateral filter that respects normals and heights, so shadows stay sharp at sphere edges and nothing flickers as the light moves.
+              <strong>Local shadow by final gathering.</strong> At every opaque point (tile or gold), rays are gathered over the cosine-weighted
+              hemisphere around <code>N</code> and marched across the height field. A ray that hits another surface brings back that surface's light,
+              so gold bleeds warm light onto the tiles; the sky it blocks is the local shadow in the crevices and under the crossings. A ray that escapes
+              counts as open sky, weighted by the panorama's irradiance for that normal. Rays toward points spread over the light give a soft shadow;
+              light passing through glass comes out tinted aqua. Gathering runs at half resolution with a fixed per-pixel sample rotation and is
+              cleaned up by a joint-bilateral filter that respects normals and heights, so nothing flickers as the light moves.
             </p>
             <p>
-              <strong>Reflection, refraction and Fresnel.</strong> The view ray is <code>D = (0, 0, -1)</code>. Reflections <code>reflect(D, N)</code>
-              that point up read the HDR panorama; those that point down read the shaded table, which serves as the background map. The glass ray
-              refracts in with <code>refract(D, N, 1/ior)</code>; the sphere's radius and center follow from the height and normal
-              (<code>r = h / (1 + Nz)</code>), so the ray crosses the chord, refracts out at the far side and lands on the background map. The glass
-              shows <code>F &middot; reflection + (1 &minus; F) &middot; refraction</code> with the exact dielectric Fresnel term, about 4% head-on at 1.5
-              and 100% at the rim. At an index of 1 the glass disappears. Panorama: Poly Haven (CC0).
+              <strong>Reflection, refraction and Fresnel.</strong> The view ray is <code>D = (0, 0, -1)</code>. Gold reflects <code>reflect(D, N)</code>:
+              upward into the HDR panorama, downward onto the tiles beside it, darkened by the occlusion final gathering measured there. The tiles and
+              gold together form the background map. Glass refracts with <code>refract(D, N, 1/ior)</code> through the ribbon to the gold or tiles
+              beneath it, read from the background map and absorbed along the path (Beer&ndash;Lambert); its reflections march the height field, so
+              they show neighbouring gold where it blocks the sky. The glass shows <code>F &middot; reflection + (1 &minus; F) &middot; refraction</code>
+              with the exact dielectric Fresnel term, about 4% head-on at 1.5 and 100% at grazing angles. At an index of 1 nothing bends and
+              <code>F</code> vanishes; the glass stays visible only through its color. Two touches are artistic: a faint milky-aqua glow inside the
+              glass, and highlights of the light drawn as a smooth lobe whose width follows the light's size. Panorama: Poly Haven (CC0).
             </p>
           </div>
         </section>

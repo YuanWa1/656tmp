@@ -118,45 +118,9 @@ export function integrateNormals(rgba, n) {
   const table = flatHeights.length ? flatHeights[flatHeights.length >> 1] : 0;
   for (let i = 0; i < n * n; i += 1) heights[i] = Math.max(heights[i] - table, 0);
 
-  liftOntoTable(heights, n);
   let maxHeight = 0;
   for (let i = 0; i < n * n; i += 1) maxHeight = Math.max(maxHeight, heights[i]);
   return { heights, maxHeight };
-}
-
-// Seen from above, a sphere's upper half has exactly the same normals as a
-// dome sitting on the table, so integration returns domes of height ~r. We
-// assume each object is a whole sphere resting on the table: every connected
-// raised region is lifted by its own peak height (~r), putting its equator,
-// the silhouette, at height r and its top at 2r. Everything below the height
-// field counts as solid, so the sphere becomes the column under its upper half.
-function liftOntoTable(heights, n) {
-  const threshold = 1e-3;
-  const label = new Int32Array(n * n).fill(-1);
-  const stack = [];
-  const peaks = [];
-  for (let start = 0; start < n * n; start += 1) {
-    if (label[start] !== -1 || heights[start] <= threshold) continue;
-    const id = peaks.length;
-    let peak = 0;
-    label[start] = id;
-    stack.push(start);
-    while (stack.length) {
-      const i = stack.pop();
-      peak = Math.max(peak, heights[i]);
-      const x = i % n;
-      const neighbors = [x > 0 ? i - 1 : -1, x < n - 1 ? i + 1 : -1, i - n, i + n];
-      for (const j of neighbors) {
-        if (j < 0 || j >= n * n || label[j] !== -1 || heights[j] <= threshold) continue;
-        label[j] = id;
-        stack.push(j);
-      }
-    }
-    peaks.push(peak);
-  }
-  for (let i = 0; i < n * n; i += 1) {
-    if (label[i] !== -1) heights[i] += peaks[label[i]];
-  }
 }
 
 // Decode the normal map's raw bytes (no color management) and integrate it.

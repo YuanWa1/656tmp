@@ -15,8 +15,8 @@ const BASE = import.meta.env.BASE_URL;
 // CC0 panorama from Poly Haven (via the three.js examples).
 const ENV_URL = `${BASE}envmap/san_giuseppe_bridge_2k.hdr`;
 const ENV_YAW = 2.2;
-const EXPOSURE = 0.75;
-const LIGHT_POWER = 0.9;
+const EXPOSURE = 1.4;
+const LIGHT_POWER = 0.6;
 
 function initGL() {
   const canvas = document.querySelector("#glcanvas");
@@ -40,8 +40,7 @@ function createFullscreenQuad(gl, program) {
   return { vao, vbo, count: 6 };
 }
 
-// Linear RGBA16F color target (needs EXT_color_buffer_float).
-function createTarget(gl, width, height) {
+function createColorTexture(gl, width, height) {
   const texture = gl.createTexture();
   gl.bindTexture(gl.TEXTURE_2D, texture);
   gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA16F, width, height, 0, gl.RGBA, gl.HALF_FLOAT, null);
@@ -49,21 +48,31 @@ function createTarget(gl, width, height) {
   gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
   gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
   gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
+  gl.bindTexture(gl.TEXTURE_2D, null);
+  return texture;
+}
+
+// Linear RGBA16F render target with `count` color attachments (needs
+// EXT_color_buffer_float).
+function createTarget(gl, width, height, count = 1) {
+  const textures = Array.from({ length: count }, () => createColorTexture(gl, width, height));
   const framebuffer = gl.createFramebuffer();
   gl.bindFramebuffer(gl.FRAMEBUFFER, framebuffer);
-  gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, texture, 0);
+  textures.forEach((texture, i) => {
+    gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0 + i, gl.TEXTURE_2D, texture, 0);
+  });
+  gl.drawBuffers(textures.map((_, i) => gl.COLOR_ATTACHMENT0 + i));
   if (gl.checkFramebufferStatus(gl.FRAMEBUFFER) !== gl.FRAMEBUFFER_COMPLETE) {
     throw new Error("Render target is incomplete.");
   }
   gl.bindFramebuffer(gl.FRAMEBUFFER, null);
-  gl.bindTexture(gl.TEXTURE_2D, null);
-  return { texture, framebuffer, width, height };
+  return { textures, texture: textures[0], framebuffer, width, height };
 }
 
 function deleteTarget(gl, target) {
   if (!target) return;
   gl.deleteFramebuffer(target.framebuffer);
-  gl.deleteTexture(target.texture);
+  target.textures.forEach((texture) => gl.deleteTexture(texture));
 }
 
 async function loadImage(url) {
@@ -80,7 +89,7 @@ async function loadImage(url) {
 
 function bindControls() {
   const read = (id) => document.getElementById(id);
-  const params = { lightHeight: 0.6, lightRadius: 0.06, ior: 1.5, orbit: false, showNormals: false };
+  const params = { lightHeight: 0.25, lightRadius: 0.03, ior: 1.5, orbit: false, showNormals: false };
   for (const [id, key] of [["light-height", "lightHeight"], ["light-size", "lightRadius"], ["ior", "ior"]]) {
     const input = read(id);
     const output = read(`${id}-out`);
@@ -132,14 +141,18 @@ async function main() {
   const finalMaterial = program(finalSource);
   gl.deleteShader(vertexShader);
 
-  const [normalImage, objectsImage, heightField, environment] = await Promise.all([
+  const [normalImage, underImage, objectsImage, heightField, environment] = await Promise.all([
     loadImage(`${BASE}normalmap/normal.png`),
+    loadImage(`${BASE}normalmap/under_normal.png`),
     loadImage(`${BASE}normalmap/objects.png`),
     loadHeightField(gl, `${BASE}normalmap/normal.png`),
     loadEnvironment(gl, ENV_URL),
   ]);
   const mapOptions = { generateMipmaps: false, isLinear: true };
-  const normalMap = createTexture2D(gl, normalImage, mapOptions);
+  // The visible normal map is mipmapped: it is usually drawn smaller than
+  // 1024 pixels, and unfiltered minification would alias the thin ribbons.
+  const normalMap = createTexture2D(gl, normalImage, { ...mapOptions, generateMipmaps: true });
+  const underNormalMap = createTexture2D(gl, underImage, mapOptions);
   const objectsMap = createTexture2D(gl, objectsImage, mapOptions);
 
   const params = bindControls();
@@ -166,7 +179,7 @@ async function main() {
       deleteTarget(gl, gatherTarget);
       deleteTarget(gl, backgroundTarget);
       // Final gathering is the expensive pass: run it at half resolution.
-      gatherTarget = createTarget(gl, Math.ceil(canvas.width / 2), Math.ceil(canvas.height / 2));
+      gatherTarget = createTarget(gl, Math.ceil(canvas.width / 2), Math.ceil(canvas.height / 2), 2);
       backgroundTarget = createTarget(gl, canvas.width, canvas.height);
     }
 
@@ -185,6 +198,7 @@ async function main() {
       u_normalMap: { type: "1i", value: 0 },
       u_height: { type: "1i", value: 1 },
       u_objects: { type: "1i", value: 2 },
+      u_underNormal: { type: "1i", value: 5 },
       u_env: { type: "1i", value: 3 },
       u_irradiance: { type: "1i", value: 4 },
       u_maxHeight: { type: "1f", value: heightField.maxHeight },
@@ -202,6 +216,7 @@ async function main() {
       { handle: objectsMap },
       { handle: environment.radiance },
       { handle: environment.irradiance },
+      { handle: underNormalMap },
     ];
 
     // 1. Final gathering + soft shadow visibility (half resolution).
@@ -214,9 +229,10 @@ async function main() {
     // 2. Denoise and shade the diffuse surfaces: the background map.
     render(gl, geometry, shadeMaterial, {
       ...common,
-      u_gather: { type: "1i", value: 5 },
+      u_gather: { type: "1i", value: 6 },
+      u_gatherVisibility: { type: "1i", value: 7 },
       u_gatherSize: { type: "2f", value: [gatherTarget.width, gatherTarget.height] },
-    }, [...textures, { handle: gatherTarget.texture }], {
+    }, [...textures, ...gatherTarget.textures.map((handle) => ({ handle }))], {
       framebuffer: backgroundTarget.framebuffer,
       width: backgroundTarget.width,
       height: backgroundTarget.height,
@@ -225,7 +241,7 @@ async function main() {
     // 3. Reflection, refraction, Fresnel blend, tone mapping.
     render(gl, geometry, finalMaterial, {
       ...common,
-      u_background: { type: "1i", value: 5 },
+      u_background: { type: "1i", value: 6 },
       u_ior: { type: "1f", value: params.ior },
       u_exposure: { type: "1f", value: EXPOSURE },
       u_showNormals: { type: "1i", value: params.showNormals ? 1 : 0 },
